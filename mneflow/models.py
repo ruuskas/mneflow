@@ -311,7 +311,8 @@ class BaseModel():
 
         store_fold_predictions : bool, optional
             Whether to store each fold's validation predictions
-            (``y_true``, ``y_pred``, and sample indices) in
+            (``y_true``, ``y_pred``, and the sample indices ``inds``, all
+            in the same order; :meth:`_fold_predictions`) in
             ``self.cv_predictions``. Defaults to False.
 
         store_test_predictions : bool, optional
@@ -509,10 +510,9 @@ class BaseModel():
                     pattern_kwargs['shapley_order'] = shapley_order
                 collect(**pattern_kwargs)
             if store_fold_predictions:
-                self.cv_predictions.append({'y_true':y_true,
-                                            'y_pred':y_pred,
-                                            'inds':self.dataset.val_inds})
-                
+                self.cv_predictions.append(self._fold_predictions(
+                    train_subjs if mode == 'loso'
+                    else self.dataset.h_params['train_paths']))
 
             if jj < n_folds - 1:
                 self.km.load_weights(os.path.join(self.model_path,
@@ -1047,6 +1047,35 @@ class BaseModel():
             out = np.argmax(out, -1)
 
         return out
+
+    def _fold_predictions(self, path):
+        """Predictions for the current validation fold, in record order,
+        with each sample's index.
+
+        ``predict`` on the validation dataset can't be used: it is
+        shuffled, and its order differs from ``self.dataset.val_inds``.
+
+        Returns
+        -------
+        dict
+            ``y_true``, ``y_pred`` and ``inds``: the sample indices
+            (``MetaData.data['indices']``) of the same samples, or their
+            record indices if the metadata has none.
+        """
+        y_true, y_pred, n = [], [], []
+        for x, y_, n_ in self.dataset.ordered_val_dataset(path):
+            y_true.append(y_.numpy())
+            y_pred.append(self.km.predict(x, verbose=0))
+            n.append(n_.numpy())
+        n = np.concatenate(n)
+        inds = getattr(self.dataset, 'val_inds', None)
+        if inds is not None and len(inds) == len(self.dataset.val_fold):
+            index_of = dict(zip(self.dataset.val_fold, inds))
+            inds = np.array([index_of[k] for k in n])
+        else:
+            inds = n
+        return {'y_true': np.concatenate(y_true),
+                'y_pred': np.concatenate(y_pred), 'inds': inds}
 
     def predict(self, dataset=None, n_batches=1):
         """

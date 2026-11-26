@@ -301,6 +301,29 @@ def test_cv_training_stores_test_predictions(tfr_path):
         assert np.ravel(fold['y_pred']).shape == test_fold.shape
 
 
+def test_cv_training_fold_predictions_match_indices(tfr_path):
+    """With store_fold_predictions, each validation prediction is stored
+    next to its own sample's index: y_true is the target of inds."""
+    model = make_model(tfr_path, 'conv3d', model_id='pred_val')
+    _quiet(
+        model.train,
+        n_epochs=2,
+        eval_step=3,
+        early_stopping=1,
+        mode='cv',
+        store_fold_predictions=True,
+    )
+    _, y = make_data()
+    assert len(model.cv_predictions) == N_FOLDS
+    for fold in model.cv_predictions:
+        inds = np.asarray(fold['inds'])
+        assert len(np.unique(inds)) == len(inds)
+        np.testing.assert_allclose(
+            np.ravel(fold['y_true']), y[inds], rtol=1e-5
+        )
+        assert np.ravel(fold['y_pred']).shape == inds.shape
+
+
 def _produce(path, inputs, test_set='holdout'):
     np.random.seed(0)
     return _quiet(

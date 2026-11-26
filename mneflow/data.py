@@ -347,8 +347,10 @@ class Dataset(object):
             Parsed dataset (as produced by :meth:`_parse_function`)
             to preprocess.
 
-        dataset_type : str {'train', 'val', 'test'}, optional
+        dataset_type : str {'train', 'val', 'val_ordered', 'test'}, optional
             Which batch size and shuffling/repeat behaviour to use.
+            'val_ordered' (:meth:`ordered_val_dataset`) is neither
+            shuffled nor repeated and keeps each sample's ``n``.
             Defaults to 'test'.
 
         Returns
@@ -387,6 +389,8 @@ class Dataset(object):
             dataset = dataset.shuffle(5).batch(self.training_batch).repeat()
         elif dataset_type == 'val':
             dataset = dataset.shuffle(5).batch(self.validation_batch).repeat()
+        elif dataset_type == 'val_ordered':
+            dataset = dataset.batch(self.validation_batch)
         elif dataset_type == 'test':
             # Not shuffled: test predictions stay in the order of the test
             # file, i.e. of MetaData.data['test_fold']
@@ -401,8 +405,10 @@ class Dataset(object):
         if 'timepoint_subset' in self.h_params.keys() and self.h_params['timepoint_subset'] is not None:
             dataset = dataset.map(self._select_timepoints)
 
-        dataset = dataset.map(self._unpack)
-        return dataset
+        if dataset_type == 'val_ordered':
+            return dataset.map(lambda sample: (sample['X'], sample['y'],
+                                               sample['n']))
+        return dataset.map(self._unpack)
 
     def _select_class_subset(self, example_proto):
         """Pick classes defined in self.h_params['class_subset'] from y.
@@ -650,6 +656,26 @@ class Dataset(object):
             return out
         else:
             return tf.constant(True, dtype=tf.bool)
+
+    def ordered_val_dataset(self, path):
+        """The current validation fold (``self.val_fold``, set by
+        :meth:`_build_dataset`) of the TFRecords in path, unshuffled and
+        not repeated, as ``(X, y, n)`` batches: ``n`` is each sample's
+        record index, so predictions can be matched to their samples.
+
+        Parameters
+        ----------
+        path : str or list of str
+            The TFRecords the validation fold was taken from.
+
+        Returns
+        -------
+        dataset : tf.data.Dataset
+            Batches of ``(X, y, n)``.
+        """
+        dataset = tf.data.TFRecordDataset(path).map(self._parse_function)
+        dataset = dataset.filter(self._cv_val_fold_filter)
+        return self._preprocess(dataset, dataset_type='val_ordered')
 
     def _unpack(self, sample):
         """Extract the input data and target from a parsed example.
